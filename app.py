@@ -6,27 +6,8 @@ import urllib.request
 import json
 import pydeck as pdk
 import numpy as np
-
-
-
-# # 📍 大きなタイトル（HTMLでフォントサイズ調整）
-# st.markdown(
-#     """
-#     <h1 style="
-#         text-align: left; 
-#         font-size: 60px; 
-#         font-family: 'Oswald', 'Noto Sans JP', sans-serif;
-#         white-space: normal;
-#         word-wrap: break-word;
-#         margin-left: 0;
-#         width: 100%;
-#         max-width: 800px;
-#     ">
-#         🌦️ IOTウェザーステーションApp
-#     </h1>
-#     """,
-#     unsafe_allow_html=True
-# )
+import plotly.express as px
+import altair as alt
 
 st.markdown(
     """
@@ -61,70 +42,42 @@ st.markdown(
     unsafe_allow_html=True
 )
 
-# st.markdown("""
-# <style>
-# /* ① ページ全体の上にしっかり余白を確保 */
-# .stApp, section.main, section.main > div.block-container {
-#   padding-top: 56px !important;   /* ←必要なら 72px などに増やす */
-#   overflow: visible !important;   /* 切れ防止 */
-# }
-
-# /* ② タイトルのデフォルト上マージンで食い込まないように */
-# h1.main-title {
-#   margin-top: 0 !important;       /* 食い込み防止 */
-#   padding-top: 8px;               /* 見出し自身にも少し余白 */
-#   line-height: 1.15;              /* つぶれ防止 */
-#   white-space: normal;            /* はみ出し防止 */
-#   word-wrap: break-word;
-#   text-align: center;
-#   font-size: clamp(40px, 6vw, 64px);
-# }
-
-# /* ③ ヘッダーを触っている場合の保険（非表示にしていても高さ調整） */
-# header[data-testid="stHeader"] {
-#   max-height: 0; 
-#   height: 0; 
-#   visibility: hidden;
-#   overflow: visible !important;
-# }
-# </style>
-# """, unsafe_allow_html=True)
 
 # タイトルを呼び出す
 st.markdown("<h1 class='main-title'>🌦️ IOTウェザーステーションApp</h1>", unsafe_allow_html=True)
 
 # CSVファイルのURL（GitHub上のCSVをRaw形式で指定）
 CSV_FILE_URL = "https://raw.githubusercontent.com/iii185/csv.demo1/refs/heads/main/0919(in).csv"
-# -----------------------------
-# 📥 CSVの読み込み
-# -----------------------------
-@st.cache_data
-def read_csv_from_url(url):
-    return pd.read_csv(url)
 
-# データ読み込み
-df = read_csv_from_url(CSV_FILE_URL)
 
 # -----------------------------
 # 📤 CSVファイルアップロード欄
 # -----------------------------
 uploaded_file = st.file_uploader(
-    "CSVファイルをアップロードしてください（任意）", 
+    "CSVファイルをアップロードしてください", 
     type="csv"
 )
 
-# -----------------------------
-# 📥 データ読み込み
-# -----------------------------
+# ▼ CSV読み込み関数（文字コード対策つき）
+def load_csv(file):
+    try:
+        # まずUTF-8でトライ
+        return pd.read_csv(file, encoding="utf-8")
+    except UnicodeDecodeError:
+        try:
+            # 次に Shift_JIS（Excel日本語CSVでよく使われる）
+            return pd.read_csv(file, encoding="shift_jis")
+        except UnicodeDecodeError:
+            # 最後の手段：cp932（Windowsの標準日本語）
+            return pd.read_csv(file, encoding="cp932")
+
+# ▼ 分岐（アップロードされたらそちらを優先）
 if uploaded_file is not None:
     st.success("✅ アップロードしたCSVを読み込みました！")
-    df = pd.read_csv(uploaded_file)  # ← アップロードしたCSVを読み込む
+    df = load_csv(uploaded_file)
 else:
-    st.info("ℹ️ CSVがアップロードされていないため、デモ版CSVを使用します。")
-    df = pd.read_csv(CSV_FILE_URL)   # ← GitHubのCSVを読み込む
-
-# def read_csv_from_url(url):
-# st.title("IOTウェザーステーションApp")
+    st.info("ℹ️ CSVがアップロードされていないため、GitHubのCSVを使用します。")
+    df = load_csv(CSV_FILE_URL)
 
 with st.sidebar:
     st.title("sidebar title")
@@ -133,16 +86,11 @@ with st.sidebar:
     st.divider()
     st.radio("year",["2025","2026","2027"])
 
-# # データ読み込み
-# data = read_json_lines_from_url(JSON_FILE_URL)  # () と URL を忘れずに
-# # データを DataFrame に変換
-# df = pd.DataFrame(data)
-
 # 📥 データ読み込み（CSVの場合）
 df = pd.read_csv(CSV_FILE_URL)  # ← これだけでOK！
 
-# ✅ データ確認（任意）
-st.write("📊 読み込んだデータ：", df.head())
+# # ✅ データ確認（任意）
+# st.write("📊 読み込んだデータ：", df.head())
 
 
 # データカラム名を小文字に統一
@@ -199,128 +147,136 @@ deck = pdk.Deck(
 )
 st.pydeck_chart(deck)
 
+# ① CSV全体を読み込む（headerなしで一旦生データとして読む）
+raw_df = pd.read_csv(CSV_FILE_URL, header=None)
+
+# ② 1〜3行目、A〜F列（0〜5列目）だけ切り出す
+config_df = raw_df.iloc[0:3, 0:6]
+
+# ③ 観測データ本体（5行目以降など）も別で読み込みたいなら skiprows を使う
+data_df = pd.read_csv(CSV_FILE_URL, skiprows=4)
+
+# 表示
+st.subheader("⚙️ 観測メタデータ")
+st.dataframe(config_df)
+
+st.subheader("📊 観測データ")
+st.dataframe(data_df)
+
 # ---------------------------
 # ここから元の可視化
 # ---------------------------
-st.title("ウェザーステーションデータ")
-st.dataframe(df)
+# st.title("ウェザーステーションデータ")
 
+# st.dataframe(df)
 st.title("各グラフ")
-# 温度グラフ
-st.subheader("🌡️ 温度の推移")
-if "temperature" in df.columns:
-    st.line_chart(df["temperature"].astype(float))
+
+# ▼ CSV を読む（先頭のメタ情報 1〜3 行＋見出し前の 1 行 をスキップ）
+#    5 行目（Index, Date, Time, ...）がヘッダーとして読み込まれる
+# ▼ CSV を読む（先頭4行スキップして本体だけ読み込む）
+CSV_FILE_URL = "https://raw.githubusercontent.com/iii185/csv.demo1/refs/heads/main/0919(in).csv"
+df = pd.read_csv(CSV_FILE_URL, skiprows=4)
+
+# streamlita
+# 列名整形（余分な空白や改行を除去）
+df.columns = df.columns.str.strip()
+
+# 必須列だけ残す（存在チェックも兼ねる）
+need = ["Index", "Date", "Time", "IN/OUT", "TA(C)", "RH(%)", "TG(C)", "WBGT(C)"]
+df = df[[c for c in need if c in df.columns]].copy()
+
+# ---- 時間軸づくり（Date+Time → datetime に）
+def parse_dt(row):
+    # Date が欠損や変な表記でも落ちないように coerce
+    return pd.to_datetime(f"{row.get('Date','') } {row.get('Time','')}",
+                          errors="coerce", format="%Y/%m/%d %H:%M:%S")
+if {"Date","Time"}.issubset(df.columns):
+    df["dt"] = df.apply(parse_dt, axis=1)
 else:
-    st.info("temperature カラムが見つかりませんでした。")
+    df["dt"] = pd.NA
 
-# CO2のグラフ
-st.subheader("🌫️ CO₂濃度の推移")
-if "co2" in df.columns:
-    st.line_chart(df["co2"].astype(float))
+# 数値化（文字列混入対策）
+for col in ["TA(C)", "RH(%)", "TG(C)", "WBGT(C)"]:
+    if col in df.columns:
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+
+# 時間が取れたらそれを横軸、取れなければ Index を横軸に
+if df["dt"].notna().any():
+    df = df.set_index("dt").sort_index()
+    x_label = "時刻"
 else:
-    st.info("co2 カラムが見つかりませんでした。")
+    df = df.set_index("Index")
+    x_label = "測定番号"
 
-# 湿度のグラフ
-st.subheader("💧 湿度の推移")
-if "humidity" in df.columns:
-    st.line_chart(df["humidity"].astype(float))
-else:
-    st.info("humidity カラムが見つかりませんでした。")
+# ===== グラフ（タブで並べる） =====
+tabs = st.tabs(["🌡️ 温度（TA）", "💧 湿度（RH）", "☀️ 黒球温度（TG）", "🧪 WBGT"])
 
-# 風速のグラフ
-st.subheader("🍃 風速の推移")
-if "windspeed" in df.columns:
-    st.line_chart(df["windspeed"].astype(float))
-else:
-    st.info("windspeed カラムが見つかりませんでした。")
+with tabs[0]:
+    st.subheader("温度の推移")
 
-# 風向き 絵文字化
-def angle_to_arrow(angle):
-    try:
-        angle = int(float(angle))
-        if 337 <= angle or angle < 22:
-            return "⬆️ N"
-        elif 22 <= angle < 67:
-            return "↗️ NE"
-        elif 67 <= angle < 112:
-            return "→ E"
-        elif 112 <= angle < 157:
-            return "↘️ SE"
-        elif 157 <= angle < 202:
-            return "↓ S"
-        elif 202 <= angle < 247:
-            return "↙️ SW"
-        elif 247 <= angle < 292:
-            return "← W"
-        elif 292 <= angle < 337:
-            return "↖️ NW"
-        else:
-            return "❓"
-    except (ValueError, TypeError):
-        return "❓"
+    chart = (
+        alt.Chart(df.reset_index())
+        .mark_line(color="#FF5733")  # 🔴 赤
+        .encode(
+            x=alt.X(df.index.name or df.reset_index().columns[0], title=x_label),
+            y=alt.Y("TA(C):Q", title="温度 (°C)")
+        )
+        .properties(width="container")
+    )
 
-if "windangle" in df.columns:
-    df["wind direction"] = df["windangle"].apply(angle_to_arrow)
-    st.subheader("🍃 風の向き（絵文字表示）")
-    st.dataframe(df[["windangle", "wind direction"]])
-else:
-    st.info("windangle カラムが見つかりませんでした。")
+    st.altair_chart(chart, use_container_width=True)
+    st.caption(f"横軸: {x_label}")
 
-# 照度
-st.subheader("☀️ 照度の推移")
-if "lux" in df.columns:
-    st.line_chart(df["lux"].astype(float))
-else:
-    st.info("lux カラムが見つかりませんでした。")
 
-# 年選択して複数センサーを比較
-if "date" in df.columns:
-    st.success("📅 日付カラムが見つかりました")
-    try:
-        st.write("日付サンプル:", df["date"].iloc[0])
-        df["year"] = pd.to_datetime(df["date"], errors="coerce").dt.year
+with tabs[1]:
+    st.subheader("湿度の推移")
 
-        if df["year"].isna().any():
-            st.warning(f"⚠️ 一部の日付を変換できませんでした。変換できなかった行数: {df['year'].isna().sum()}")
+    chart = (
+        alt.Chart(df.reset_index())
+        .mark_line(color="#1E90FF")  # 🔵 青
+        .encode(
+            x=alt.X(df.index.name or df.reset_index().columns[0], title=x_label),
+            y=alt.Y("RH(%):Q", title="湿度 (%)")
+        )
+    )
 
-        list_season = sorted(df["year"].dropna().unique().tolist())
-        st.write("検出された年:", list_season)
+    st.altair_chart(chart, use_container_width=True)
+    st.caption(f"横軸: {x_label}")
 
-        if list_season:
-            selected_season = st.selectbox("Select year", list_season, key="selected_season_result")
-            df_season = df[df["year"] == selected_season]
 
-            # 風向きのラベル列など、数値でない列は除外
-            exclude_cols = {"date", "year", "wind direction"}
-            numeric_cols = [c for c in df_season.columns if c not in exclude_cols]
-            # 数値に変換できるものだけを対象にする
-            available_sensors = []
-            for c in numeric_cols:
-                try:
-                    pd.to_numeric(df_season[c].dropna().head(5))
-                    available_sensors.append(c)
-                except Exception:
-                    pass
+with tabs[2]:
+    st.subheader("黒球温度の推移")
 
-            selected_sensors = st.multiselect(
-                "Select sensors to display",
-                options=available_sensors,
-                default=available_sensors[:3] if len(available_sensors) >= 3 else available_sensors,
-                key="selected_sensors_result",
-            )
+    chart = (
+        alt.Chart(df.reset_index())
+        .mark_line(color="#E8971D")  # オレンジ
+        .encode(
+            x=alt.X(df.index.name or df.reset_index().columns[0], title=x_label),
+            y=alt.Y("TG(C):Q", title="温度 (℃)")
+        )
+    )
 
-            if selected_sensors:
-                st.subheader("📊 選択したセンサーデータ")
-                st.line_chart(df_season[selected_sensors].apply(pd.to_numeric, errors="coerce"))
-        else:
-            st.warning("⚠️ 日付から有効な年を抽出できませんでした")
-    except Exception as e:
-        st.error(f"⚠️ 日付処理中にエラーが発生しました: {str(e)}")
-        import traceback
-        st.code(traceback.format_exc())
+    st.altair_chart(chart, use_container_width=True)
+    st.caption(f"横軸: {x_label}")
 
-# -----------------------------
-# 📊 表示
-# -----------------------------
-st.subheader("📈 全計測データ")
-st.dataframe(df)
+
+
+with tabs[3]:
+    st.subheader("WBGT の推移")
+
+    chart = (
+        alt.Chart(df.reset_index())
+        .mark_line(color="#1EAE3D")  # 緑
+        .encode(
+            x=alt.X(df.index.name or df.reset_index().columns[0], title=x_label),
+            y=alt.Y("WBGT(C):Q", title="温度 (℃)")
+        )
+    )
+
+    st.altair_chart(chart, use_container_width=True)
+    st.caption(f"横軸: {x_label}")
+
+
+# 参考：元データも下に表示（必要ならコメントアウト）
+with st.expander("📄 元データを見る"):
+    st.dataframe(df.reset_index())
